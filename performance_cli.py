@@ -42,6 +42,10 @@ Examples:
         help="Output filename"
     )
     gen_parser.add_argument(
+        "-d", "--directory",
+        help="Output directory"
+    )
+    gen_parser.add_argument(
         "-C", "--comment",
         help="Key comment"
     )
@@ -156,8 +160,14 @@ def handle_generate_command(args):
         # Save keys
         if args.filename:
             filename = Path(args.filename)
+            # If directory is specified and filename is not absolute, combine them
+            if args.directory and not filename.is_absolute():
+                filename = Path(args.directory) / filename
         else:
-            filename = Path(f"id_{args.type}")
+            if args.directory:
+                filename = Path(args.directory) / f"id_{args.type}"
+            else:
+                filename = Path(f"id_{args.type}")
 
         service.save_key_pair(key_pair, filename)
 

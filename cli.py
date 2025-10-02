@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Optional, Protocol
 
 from ssh_key_generator import SSHKeyService, KeyConfig, KeyType, KeyGeneratorFactory
+from file_management import FileManagementService
 
 
 class OutputFormat(Enum):
@@ -17,6 +18,7 @@ class CLIConfig:
     key_type: KeyType
     bits: Optional[int] = None
     filename: Optional[str] = None
+    directory: Optional[str] = None
     comment: Optional[str] = None
     passphrase: Optional[str] = None
     pubkey_only: bool = False
@@ -93,7 +95,12 @@ Examples:
 
         parser.add_argument(
             "-f", "--filename",
-            help="Output filename (default: id_<type> in current directory)"
+            help="Output filename (default: id_<type> in output directory)"
+        )
+
+        parser.add_argument(
+            "-d", "--directory",
+            help="Output directory (default: current directory)"
         )
 
         parser.add_argument(
@@ -136,6 +143,7 @@ class CLIConfigBuilder:
             key_type=KeyType(args.type),
             bits=args.bits,
             filename=args.filename,
+            directory=args.directory,
             comment=args.comment,
             passphrase=args.passphrase,
             pubkey_only=args.pubkey_only,
@@ -151,17 +159,6 @@ class CLIConfigBuilder:
         return config
 
 
-class FilePathResolver:
-    @staticmethod
-    def resolve_filenames(config: CLIConfig) -> tuple[Path, Path]:
-        if config.filename:
-            private_file = Path(config.filename)
-            pub_file = Path(config.filename + ".pub")
-        else:
-            private_file = Path(f"id_{config.key_type.value}")
-            pub_file = Path(f"id_{config.key_type.value}.pub")
-
-        return private_file, pub_file
 
 
 class CLIOutputHandler:
@@ -183,9 +180,15 @@ class CLIOutputHandler:
 
 
 class SSHKeyCLI:
-    def __init__(self, service: SSHKeyService = None, output_handler: CLIOutputHandler = None):
+    def __init__(
+        self,
+        service: SSHKeyService = None,
+        output_handler: CLIOutputHandler = None,
+        file_service: FileManagementService = None
+    ):
         self.service = service or SSHKeyService()
         self.output_handler = output_handler or CLIOutputHandler()
+        self.file_service = file_service or FileManagementService()
 
     def run(self, args=None):
         try:
@@ -207,12 +210,21 @@ class SSHKeyCLI:
         return config
 
     def _save_keys(self, key_pair, config: CLIConfig):
-        private_file, pub_file = FilePathResolver.resolve_filenames(config)
-        self.service.save_key_pair(key_pair, private_file, save_private=not config.pubkey_only)
+        """Save keys to files using the new file management service"""
+        save_result = self.file_service.save_key_pair(
+            private_key_content=key_pair.private_key,
+            public_key_content=key_pair.public_key,
+            filename=config.filename,
+            directory=config.directory,
+            key_type=config.key_type.value
+        )
+
+        if not save_result.success:
+            raise Exception(f"Failed to save keys: {save_result.error_message}")
 
         # Store for output
-        config._private_file = private_file if not config.pubkey_only else None
-        config._pub_file = pub_file
+        config._private_file = save_result.private_key_path if not config.pubkey_only else None
+        config._pub_file = save_result.public_key_path
 
     def _handle_output(self, key_pair, config: CLIConfig):
         formatter = self._get_formatter(config.output_format)
